@@ -13,6 +13,7 @@ var CustomCharacteristics;
 var FakeGatoHistoryService;
 
 var myAccessories = [];
+var loggers = {}; // one Google Sheets logger per spreadsheet, shared by its accessories
 
 module.exports = (homebridge) => {
   Service = homebridge.hap.Service;
@@ -140,7 +141,8 @@ function Rtl433Accessory(device, log, unit, storage, refresh, spreadsheetId) {
   this.spreadsheetId = spreadsheetId;
   if (this.spreadsheetId) {
     this.log_event_counter = 59;
-    this.logger = new Logger(this.spreadsheetId);
+    // Each Logger reads the Google credentials and signs in, so share one per spreadsheet
+    this.logger = loggers[this.spreadsheetId] || (loggers[this.spreadsheetId] = new Logger(this.spreadsheetId));
   }
 }
 

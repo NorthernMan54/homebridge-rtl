@@ -85,3 +85,13 @@ test('no spreadsheetId means no logging', () => {
   update(acc);
   expect(mockStoreBME).not.toHaveBeenCalled();
 });
+
+test('accessories logging to the same spreadsheet share one logger', () => {
+  const accessories = loadPlatform({
+    spreadsheetId: 'sheet-1',
+    devices: [devices[0], { id: '2', name: 'Freezer', type: 'temperature' }, { id: '3', name: 'Shed', type: 'temperature', spreadsheetId: 'sheet-2' }]
+  });
+  expect(mockLoggerCtor.mock.calls).toEqual([['sheet-1'], ['sheet-2']]);
+  expect(accessories[0].logger).toBe(accessories[1].logger);
+  expect(accessories[2].logger).not.toBe(accessories[0].logger);
+});
