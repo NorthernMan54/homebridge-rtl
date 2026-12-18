@@ -1,0 +1,87 @@
+'use strict';
+
+const mockStoreBME = jest.fn();
+const mockLoggerCtor = jest.fn();
+
+jest.mock('mcuiot-logger', () => ({
+  logger: function (id) {
+    mockLoggerCtor(id);
+    this.id = id;
+    this.storeBME = (...args) => mockStoreBME(id, ...args);
+  }
+}));
+
+jest.mock('child_process', () => ({
+  spawn: () => {
+    const { EventEmitter } = require('events');
+    const proc = new EventEmitter();
+    proc.stdout = new (require('stream').PassThrough)();
+    return proc;
+  }
+}));
+
+jest.mock('fakegato-history', () => () => function () {
+  this.addEntry = jest.fn();
+});
+
+function Chain() {
+  const self = { setCharacteristic: () => self, getCharacteristic: () => self, setProps: () => self };
+  return self;
+}
+
+function loadPlatform(config) {
+  let Platform;
+  const characteristic = { CurrentTemperature: 'T', CurrentRelativeHumidity: 'H', StatusLowBattery: 'B' };
+  function Char() {}
+  Char.Formats = {}; Char.Units = {}; Char.Perms = {};
+  Object.assign(Char, characteristic);
+  require('../src/sensor.js')({
+    hap: { Service: {}, Characteristic: Char },
+    registerPlatform: (a, b, p) => { Platform = p; }
+  });
+  const log = Object.assign(jest.fn(), { error: jest.fn() });
+  const platform = new Platform(log, config, {});
+  let accessories;
+  platform.accessories((a) => { accessories = a; });
+  return accessories;
+}
+
+const devices = [{ id: '1', name: 'Fridge', type: 'temperature' }];
+
+beforeEach(() => {
+  jest.resetModules();
+  mockStoreBME.mockClear();
+  mockLoggerCtor.mockClear();
+  jest.spyOn(global, 'setTimeout').mockImplementation(() => 0);
+});
+afterEach(() => jest.restoreAllMocks());
+
+function update(accessory) {
+  accessory.loggingService = { addEntry: jest.fn() };
+  accessory.sensorService = Chain();
+  accessory.updateStatus({ temperature_C: 4.2 });
+}
+
+test('platform-level spreadsheetId reaches the accessory and readings are logged', () => {
+  const [acc] = loadPlatform({ spreadsheetId: 'sheet-1', devices });
+  expect(acc.spreadsheetId).toBe('sheet-1');
+  update(acc);
+  expect(mockStoreBME).toHaveBeenCalledWith('sheet-1', 'Fridge', 0, 4.2, undefined);
+});
+
+test('per-device spreadsheetId overrides the platform one', () => {
+  const [acc] = loadPlatform({
+    spreadsheetId: 'sheet-1',
+    devices: [{ ...devices[0], spreadsheetId: 'sheet-2' }]
+  });
+  expect(acc.spreadsheetId).toBe('sheet-2');
+  update(acc);
+  expect(mockStoreBME).toHaveBeenCalledWith('sheet-2', 'Fridge', 0, 4.2, undefined);
+});
+
+test('no spreadsheetId means no logging', () => {
+  const [acc] = loadPlatform({ devices });
+  expect(acc.spreadsheetId).toBeUndefined();
+  update(acc);
+  expect(mockStoreBME).not.toHaveBeenCalled();
+});
