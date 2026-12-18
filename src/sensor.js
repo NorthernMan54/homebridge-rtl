@@ -13,6 +13,7 @@ var CustomCharacteristics;
 var FakeGatoHistoryService;
 
 var myAccessories = [];
+var loggers = {}; // one Google Sheets logger per spreadsheet, shared by its accessories
 
 module.exports = (homebridge) => {
   Service = homebridge.hap.Service;
@@ -35,7 +36,7 @@ module.exports = (homebridge) => {
   homebridge.registerPlatform('homebridge-rtl', 'rtl_433', rtl433Plugin);
 };
 
-function rtl433Plugin(log, config, api) {
+function rtl433Plugin(log, config) {
   this.log = log;
   this.refresh = config['refresh'] || 60; // Update every minute
   this.options = config.options || {};
@@ -47,17 +48,15 @@ function rtl433Plugin(log, config, api) {
   this.spreadsheetId = config['spreadsheetId'];
   this.devices = config['devices'];
 
-  if (this.spreadsheetId) {
-    this.log_event_counter = 59;
-    this.logger = new Logger(this.spreadsheetId);
-  }
 }
 
 rtl433Plugin.prototype = {
   accessories: function (callback) {
     for (var i in this.devices) {
       this.log("Adding device", i, this.devices[i].name);
-      myAccessories.push(new Rtl433Accessory(this.devices[i], this.log, i, this.storage, this.refresh));
+      // A per-device spreadsheetId overrides the platform-level one
+      var spreadsheetId = this.devices[i].spreadsheetId || this.spreadsheetId;
+      myAccessories.push(new Rtl433Accessory(this.devices[i], this.log, i, this.storage, this.refresh, spreadsheetId));
     }
     callback(myAccessories);
     // console.log("Pre-This", this);
@@ -129,7 +128,7 @@ function rtl433Server() {
   }.bind(this));
 }
 
-function Rtl433Accessory(device, log, unit, storage, refresh) {
+function Rtl433Accessory(device, log, unit, storage, refresh, spreadsheetId) {
   this.id = device.id;
   this.type = device.type;
   this.log = log;
@@ -139,6 +138,12 @@ function Rtl433Accessory(device, log, unit, storage, refresh) {
   this.humidity = device['humidity'] || false; // Add humidity data to temerature sensor
   this.storage = storage || 'fs';
   this.refresh = refresh || 60;
+  this.spreadsheetId = spreadsheetId;
+  if (this.spreadsheetId) {
+    this.log_event_counter = 59;
+    // Each Logger reads the Google credentials and signs in, so share one per spreadsheet
+    this.logger = loggers[this.spreadsheetId] || (loggers[this.spreadsheetId] = new Logger(this.spreadsheetId));
+  }
 }
 
 Rtl433Accessory.prototype = {
