@@ -6,24 +6,37 @@ const moment = require('moment');
 var os = require("os");
 var _ = require('lodash');
 var hostname = os.hostname();
-var homebridgeLib = require('homebridge-lib');
+//var homebridgeLib = require('homebridge-lib');
 
 let Service, Characteristic;
 var CustomCharacteristics;
 var FakeGatoHistoryService;
 
 var myAccessories = [];
+var loggers = {}; // one Google Sheets logger per spreadsheet, shared by its accessories
 
 module.exports = (homebridge) => {
   Service = homebridge.hap.Service;
   Characteristic = homebridge.hap.Characteristic;
-  CustomCharacteristics = new homebridgeLib.EveHomeKitTypes(homebridge).Characteristics;
+  //CustomCharacteristics = new homebridgeLib.EveHomeKitTypes(homebridge).Characteristics;  
+  var LastActivation = function() {
+    Characteristic.call(this, 'Last Activation', 'E863F11A-079E-48FF-8F27-9C2605A29F52');
+    this.setProps({
+      format: Characteristic.Formats.UINT32,
+      unit: Characteristic.Units.SECONDS,
+      perms: [Characteristic.Perms.READ, Characteristic.Perms.NOTIFY]
+    });
+    this.value = this.getDefaultValue();
+  };
+  require('util').inherits(LastActivation, Characteristic);
+  LastActivation.UUID = 'E863F11A-079E-48FF-8F27-9C2605A29F52';
+  CustomCharacteristics = { LastActivation: LastActivation };
   FakeGatoHistoryService = require('fakegato-history')(homebridge);
 
   homebridge.registerPlatform('homebridge-rtl', 'rtl_433', rtl433Plugin);
 };
 
-function rtl433Plugin(log, config, api) {
+function rtl433Plugin(log, config) {
   this.log = log;
   this.refresh = config['refresh'] || 60; // Update every minute
   this.options = config.options || {};
@@ -35,17 +48,15 @@ function rtl433Plugin(log, config, api) {
   this.spreadsheetId = config['spreadsheetId'];
   this.devices = config['devices'];
 
-  if (this.spreadsheetId) {
-    this.log_event_counter = 59;
-    this.logger = new Logger(this.spreadsheetId);
-  }
 }
 
 rtl433Plugin.prototype = {
   accessories: function (callback) {
     for (var i in this.devices) {
       this.log("Adding device", i, this.devices[i].name);
-      myAccessories.push(new Rtl433Accessory(this.devices[i], this.log, i));
+      // A per-device spreadsheetId overrides the platform-level one
+      var spreadsheetId = this.devices[i].spreadsheetId || this.spreadsheetId;
+      myAccessories.push(new Rtl433Accessory(this.devices[i], this.log, i, this.storage, this.refresh, spreadsheetId));
     }
     callback(myAccessories);
     // console.log("Pre-This", this);
@@ -62,14 +73,14 @@ function rtl433Server() {
   // if you start rtl_433 outside homebride to get log: rtl_433 -v -F json -C si -M protocol > /tmp/rtl433.json
   //var proc = childProcess.spawn('/usr/bin/truncate -s 0 /tmp/rtl433.json;/usr/bin/tail', ['-F','/tmp/rtl433.json'], {
   ////8/28/2022 JDR added this for Windows. fixed command line arguments.  They weren't working for Windows, but should still work for others.
-  var proc = childProcess.spawn(this.killCommand + '; ' + this.rtl433Path + this.rtl433Bin, ['-d 0', '-F json', '-C si'], {
+  var proc = childProcess.spawn(this.killCommand + '; ' + this.rtl433Path + this.rtl433Bin + ' -d 0 -F json -C si', [], {
     shell: true
   });
   readline.createInterface({
     input: proc.stdout,
     terminal: false
   }).on('line', function (message) {
-    this.log("Message", message.toString());
+    //this.log("Message", message.toString());
     debug("Message", message.toString());
 
     if (message.toString().startsWith('{')) {
@@ -117,7 +128,7 @@ function rtl433Server() {
   }.bind(this));
 }
 
-function Rtl433Accessory(device, log, unit) {
+function Rtl433Accessory(device, log, unit, storage, refresh, spreadsheetId) {
   this.id = device.id;
   this.type = device.type;
   this.log = log;
@@ -125,6 +136,14 @@ function Rtl433Accessory(device, log, unit) {
   this.alarm = device['alarm']
   this.deviceTimeout = device['timeout'] || 120; // Mark as unavailable after 2 hours
   this.humidity = device['humidity'] || false; // Add humidity data to temerature sensor
+  this.storage = storage || 'fs';
+  this.refresh = refresh || 60;
+  this.spreadsheetId = spreadsheetId;
+  if (this.spreadsheetId) {
+    this.log_event_counter = 59;
+    // Each Logger reads the Google credentials and signs in, so share one per spreadsheet
+    this.logger = loggers[this.spreadsheetId] || (loggers[this.spreadsheetId] = new Logger(this.spreadsheetId));
+  }
 }
 
 Rtl433Accessory.prototype = {
@@ -377,9 +396,9 @@ Rtl433Accessory.prototype = {
     }
 
     if (this.alarm !== undefined) {
-      return [informationService, this.sensorService, this.alarmService, this.loggingService];
+      return [informationService, this.sensorService, this.alarmService, this.loggingService].filter(Boolean);
     } else {
-      return [informationService, this.sensorService, this.loggingService];
+      return [informationService, this.sensorService, this.loggingService].filter(Boolean);
     }
   }
 };
@@ -405,25 +424,17 @@ function getDevices(unit) {
     }
   }
   if (devices.length === 0) {
-    this.log.error("FYI: Message from unknown device ID", unit);
-    this.log("Message", this.message.toString());
+    debug("FYI: Message from unknown device ID", unit);
+    debug("Message", this.message.toString());
   }
   return devices;
 }
 
-function seconds(dateTime) {
-  // "2018-10-01 20:52:33"
-  var hms = dateTime.split(" ");
-  // debug("TIME", hms[1]);
-  var tt = hms[1].split(":");
-  var sec = tt[0] * 3600 + tt[1] * 60 + tt[2] * 1;
-  return (sec);
-}
-
 function duplicateMessage(last, current) {
   if (last) {
-    // debug("Last %s, Current %s", JSON.stringify(last), JSON.stringify(current));
-    if ((seconds(current.time) - seconds(last.time)) < 2) {
+    var lastMs = Date.parse(last.time.replace(' ', 'T'));
+    var currentMs = Date.parse(current.time.replace(' ', 'T'));
+    if (!isNaN(lastMs) && !isNaN(currentMs) && Math.abs(currentMs - lastMs) < 2000) {
       var tCurrent = Object.assign({}, current);
       var tLast = Object.assign({}, last);
       delete tCurrent.time;

@@ -1,6 +1,6 @@
 {
   "name": "homebridge-rtl",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "RTL_433 based sensor for Homebridge",
   "main": "src/sensor.js",
   "scripts": {
@@ -12,7 +12,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NorthernMan54/homebridge-rtl"
+    "url": "git+https://github.com/NorthernMan54/homebridge-rtl.git"
   },
   "keywords": [
     "homebridge-plugin",
@@ -29,8 +29,8 @@
     "url": "https://github.com/northernman54/homebridge-rtl/issues"
   },
   "engines": {
-    "homebridge": "^1.6.0 || ^2.0.0-beta.0",
-    "node": "^18.20.4 || ^20.15.1 || ^22.0.0"
+    "homebridge": "^1.6.0 || ^2.0.0",
+    "node": ">=18"
   },
   "homepage": "https://github.com/northernman54/homebridge-rtl#readme",
   "dependencies": {
@@ -58,7 +58,7 @@
     ],
     "ext": "js",
     "ignore": [],
-    "exec": "~/npm/bin/homebridge -U ./test/hbConfig -T -D -P .",
+    "exec": "NODE_PATH=`pwd`:.. DEBUG=-HAP-NodeJS:*,homebridge-rtl_433* node ~/node_modules/homebridge-config-ui-x/dist/bin/hb-service.js run --stdout -U ./test/hbConfig -T -D -I -P ./",
     "signal": "SIGTERM",
     "env": {
       "NODE_OPTIONS": "--trace-warnings"
