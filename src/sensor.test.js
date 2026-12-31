@@ -33,10 +33,9 @@ function loadPlatform(config) {
   let Platform;
   const characteristic = { CurrentTemperature: 'T', CurrentRelativeHumidity: 'H', StatusLowBattery: 'B' };
   function Char() {}
-  Char.Formats = {}; Char.Units = {}; Char.Perms = {};
   Object.assign(Char, characteristic);
   require('../src/sensor.js')({
-    hap: { Service: {}, Characteristic: Char },
+    hap: { Service: {}, Characteristic: Char, Formats: {}, Units: {}, Perms: {} },
     registerPlatform: (a, b, p) => { Platform = p; }
   });
   const log = Object.assign(jest.fn(), { error: jest.fn() });
@@ -94,4 +93,19 @@ test('accessories logging to the same spreadsheet share one logger', () => {
   expect(mockLoggerCtor.mock.calls).toEqual([['sheet-1'], ['sheet-2']]);
   expect(accessories[0].logger).toBe(accessories[1].logger);
   expect(accessories[2].logger).not.toBe(accessories[0].logger);
+});
+
+// Uses the real HAP library that Homebridge 2 ships with
+test.each(['motion', 'contact'])('a %s sensor starts with a Last Activation characteristic', async (type) => {
+  const hap = await import('@homebridge/hap-nodejs');
+  let Platform;
+  require('../src/sensor.js')({ hap, registerPlatform: (a, b, p) => { Platform = p; } });
+  const log = Object.assign(jest.fn(), { error: jest.fn() });
+  let accessories;
+  new Platform(log, { devices: [{ id: '1', name: 'Door', type }] }).accessories((a) => { accessories = a; });
+  accessories[0].getServices();
+  const last = accessories[0].sensorService.characteristics.find((c) => c.UUID === 'E863F11A-079E-48FF-8F27-9C2605A29F52');
+  expect(last.props).toMatchObject({ format: 'uint32', unit: 'seconds', perms: ['pr', 'ev'] });
+  expect(last.value).toBe(0);
+  expect(log.error).not.toHaveBeenCalled();
 });

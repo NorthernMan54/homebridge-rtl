@@ -19,16 +19,17 @@ module.exports = (homebridge) => {
   Service = homebridge.hap.Service;
   Characteristic = homebridge.hap.Characteristic;
   //CustomCharacteristics = new homebridgeLib.EveHomeKitTypes(homebridge).Characteristics;  
-  var LastActivation = function() {
-    Characteristic.call(this, 'Last Activation', 'E863F11A-079E-48FF-8F27-9C2605A29F52');
-    this.setProps({
-      format: Characteristic.Formats.UINT32,
-      unit: Characteristic.Units.SECONDS,
-      perms: [Characteristic.Perms.READ, Characteristic.Perms.NOTIFY]
-    });
-    this.value = this.getDefaultValue();
-  };
-  require('util').inherits(LastActivation, Characteristic);
+  const { Formats, Perms, Units } = homebridge.hap;
+  class LastActivation extends Characteristic {
+    constructor() {
+      super('Last Activation', LastActivation.UUID, {
+        format: Formats.UINT32,
+        unit: Units.SECONDS,
+        perms: [Perms.PAIRED_READ, Perms.NOTIFY]
+      });
+      this.value = this.getDefaultValue();
+    }
+  }
   LastActivation.UUID = 'E863F11A-079E-48FF-8F27-9C2605A29F52';
   CustomCharacteristics = { LastActivation: LastActivation };
   FakeGatoHistoryService = require('fakegato-history')(homebridge);
