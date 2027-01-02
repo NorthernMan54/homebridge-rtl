@@ -237,6 +237,10 @@ Rtl433Accessory.prototype = {
           // {"time" : "2022-03-17 21:58:46.319049", "protocol" : 68, "model" : "Kerui-Security", "id" : 840811, "cmd" : 10, "motion" : 1, "state" : "motion" }
           // debug("update motion this--->",this);
 
+          // A message without the state, such as a battery report, doesn't mean the motion stopped
+          if (data.motion === undefined) {
+            break;
+          }
           var value = (data.motion === "true" || data.motion === 1 ? true : false);
           if (this.sensorService.getCharacteristic(Characteristic.MotionDetected).value !== value) {
             this.sensorService.getCharacteristic(CustomCharacteristics.LastActivation)
@@ -273,8 +277,11 @@ Rtl433Accessory.prototype = {
           // debug("update door this--->",this);
           // console.log("update door this--->",this);
 
-          this.sensorService
-            .setCharacteristic(Characteristic.ContactSensorState, (data.opened === 1 ? Characteristic.ContactSensorState.CONTACT_NOT_DETECTED : Characteristic.ContactSensorState.CONTACT_DETECTED));
+          // A message without the state, such as a battery report, doesn't mean the door is closed
+          if (data.opened !== undefined) {
+            this.sensorService
+              .setCharacteristic(Characteristic.ContactSensorState, (data.opened === 1 ? Characteristic.ContactSensorState.CONTACT_NOT_DETECTED : Characteristic.ContactSensorState.CONTACT_DETECTED));
+          }
 
           //this.timeout = setTimeout(deviceTimeout.bind(this), this.deviceTimeout * 60 * 1000);
           clearTimeout(this.timeout);
