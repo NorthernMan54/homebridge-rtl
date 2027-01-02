@@ -22,6 +22,7 @@ jest.mock('child_process', () => ({
 
 jest.mock('fakegato-history', () => () => function () {
   this.addEntry = jest.fn();
+  this.getInitialTime = () => 0;
 });
 
 function Chain() {
@@ -33,10 +34,9 @@ function loadPlatform(config) {
   let Platform;
   const characteristic = { CurrentTemperature: 'T', CurrentRelativeHumidity: 'H', StatusLowBattery: 'B' };
   function Char() {}
-  Char.Formats = {}; Char.Units = {}; Char.Perms = {};
   Object.assign(Char, characteristic);
   require('../src/sensor.js')({
-    hap: { Service: {}, Characteristic: Char },
+    hap: { Service: {}, Characteristic: Char, Formats: {}, Units: {}, Perms: {} },
     registerPlatform: (a, b, p) => { Platform = p; }
   });
   const log = Object.assign(jest.fn(), { error: jest.fn() });
@@ -94,4 +94,44 @@ test('accessories logging to the same spreadsheet share one logger', () => {
   expect(mockLoggerCtor.mock.calls).toEqual([['sheet-1'], ['sheet-2']]);
   expect(accessories[0].logger).toBe(accessories[1].logger);
   expect(accessories[2].logger).not.toBe(accessories[0].logger);
+});
+
+// Uses the real HAP library that Homebridge 2 ships with
+test.each(['motion', 'contact'])('a %s sensor starts with a Last Activation characteristic', async (type) => {
+  const hap = await import('@homebridge/hap-nodejs');
+  let Platform;
+  require('../src/sensor.js')({ hap, registerPlatform: (a, b, p) => { Platform = p; } });
+  const log = Object.assign(jest.fn(), { error: jest.fn() });
+  let accessories;
+  new Platform(log, { devices: [{ id: '1', name: 'Door', type }] }).accessories((a) => { accessories = a; });
+  accessories[0].getServices();
+  const last = accessories[0].sensorService.characteristics.find((c) => c.UUID === 'E863F11A-079E-48FF-8F27-9C2605A29F52');
+  expect(last.props).toMatchObject({ format: 'uint32', unit: 'seconds', perms: ['pr', 'ev'] });
+  expect(last.value).toBe(0);
+  expect(log.error).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['contact', 'ContactSensorState', { opened: 1 }, 1, { opened: 0 }, 0, 1],
+  ['motion', 'MotionDetected', { motion: 1 }, true, { motion: 0 }, false, 0]
+])('a %s sensor keeps its state when a message does not include it', async (type, name, active, activeValue, idle, idleValue, lowBattery) => {
+  const hap = await import('@homebridge/hap-nodejs');
+  let Platform;
+  require('../src/sensor.js')({ hap, registerPlatform: (a, b, p) => { Platform = p; } });
+  const log = Object.assign(jest.fn(), { error: jest.fn() });
+  let accessories;
+  new Platform(log, { devices: [{ id: '1', name: 'Door', type }] }).accessories((a) => { accessories = a; });
+  const sensor = accessories[0];
+  sensor.getServices();
+  const value = () => sensor.sensorService.getCharacteristic(hap.Characteristic[name]).value;
+
+  sensor.updateStatus(active);
+  expect(value()).toBe(activeValue);
+  sensor.updateStatus({ battery_ok: 0 });
+  expect(value()).toBe(activeValue);
+  // Only contact sensors report their battery
+  expect(sensor.sensorService.getCharacteristic(hap.Characteristic.StatusLowBattery).value).toBe(lowBattery);
+  sensor.updateStatus(idle);
+  expect(value()).toBe(idleValue);
+  expect(log.error).not.toHaveBeenCalled();
 });
